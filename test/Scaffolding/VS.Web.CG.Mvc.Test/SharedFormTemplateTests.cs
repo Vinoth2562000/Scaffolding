@@ -17,6 +17,7 @@ using Microsoft.VisualStudio.Web.CodeGeneration.EntityFrameworkCore;
 using Microsoft.VisualStudio.Web.CodeGeneration.Templating;
 using Microsoft.VisualStudio.Web.CodeGeneration.Templating.Compilation;
 using Microsoft.VisualStudio.Web.CodeGenerators.Mvc.Controller;
+using Microsoft.VisualStudio.Web.CodeGenerators.Mvc.Razor;
 using Microsoft.VisualStudio.Web.CodeGenerators.Mvc.View;
 using Moq;
 using Xunit;
@@ -114,6 +115,7 @@ namespace Microsoft.VisualStudio.Web.CodeGenerators.Mvc
             Assert.Contains("asp-items=\"ViewBag.CategoryId\"", fields);
             Assert.Contains("asp-validation-for=\"CategoryId\"", fields);
 
+            await GenerateRazorPages(files, bootstrapVersion);
             await BuildAndRunGeneratedViews(files);
         }
 
@@ -124,6 +126,8 @@ namespace Microsoft.VisualStudio.Web.CodeGenerators.Mvc
                   <PropertyGroup>
                     <TargetFramework>{AppContext.TargetFrameworkName.Replace(".NETCoreApp,Version=v", "net")}</TargetFramework>
                     <ImplicitUsings>enable</ImplicitUsings>
+                    <Nullable>enable</Nullable>
+                    <WarningsAsErrors>CS8602</WarningsAsErrors>
                     <NuGetAudit>false</NuGetAudit>
                   </PropertyGroup>
                   <ItemGroup>
@@ -133,17 +137,20 @@ namespace Microsoft.VisualStudio.Web.CodeGenerators.Mvc
                 """);
             File.WriteAllText(Path.Combine(files.Root, "Views", "_ViewImports.cshtml"),
                 "@addTagHelper *, Microsoft.AspNetCore.Mvc.TagHelpers");
-            files.Add("Program.cs", """
+            File.Copy(Path.Combine(files.Root, "Views", "_ViewImports.cshtml"), Path.Combine(files.Root, "Pages", "_ViewImports.cshtml"));
+            files.Add("Program.cs", """"
                 using System.Net;
                 using System.Text.RegularExpressions;
                 using Example;
                 using Microsoft.AspNetCore.Mvc;
+                using Microsoft.AspNetCore.Mvc.RazorPages;
                 using Microsoft.AspNetCore.Mvc.Rendering;
 
                 var builder = WebApplication.CreateBuilder(args);
                 builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0));
                 builder.Logging.ClearProviders();
                 builder.Services.AddControllersWithViews();
+                builder.Services.AddRazorPages();
                 await using var app = builder.Build();
                 app.Use(async (context, next) =>
                 {
@@ -155,6 +162,7 @@ namespace Microsoft.VisualStudio.Web.CodeGenerators.Mvc
                     }
                 });
                 app.MapDefaultControllerRoute();
+                app.MapRazorPages();
                 await app.StartAsync();
                 using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
                 foreach (var action in new[] { "Create", "Edit" })
@@ -169,6 +177,9 @@ namespace Microsoft.VisualStudio.Web.CodeGenerators.Mvc
                     {
                         throw new InvalidOperationException($"Unexpected form fields for {action}.");
                     }
+
+                    AssertCategoryOptions(html, "Category", "/Products/" + action, isEdit);
+                    AssertCategoryOptions(await client.GetStringAsync("/" + action), "Product.Category", "/" + action, isEdit);
                 }
                 foreach (var action in new[] { "MissingMode", "InvalidMode" })
                 {
@@ -181,12 +192,33 @@ namespace Microsoft.VisualStudio.Web.CodeGenerators.Mvc
                 }
                 await app.StopAsync();
 
+                static void AssertCategoryOptions(string html, string field, string path, bool isEdit)
+                {
+                    var category = Regex.Match(html, $"""<select\b[^>]*\bname="{Regex.Escape(field)}"[^>]*>([\s\S]*?)</select>""");
+                    var options = Regex.Matches(category.Groups[1].Value, """<option\b([^>]*)>([^<]*)</option>""");
+                    if (!options.Select(option => option.Groups[2].Value).SequenceEqual(new[] { "Mobile", "Laptop", "Tablet" }) ||
+                        (isEdit && !options[1].Groups[1].Value.Contains("selected=\"selected\"")))
+                    {
+                        throw new InvalidOperationException($"Unexpected enum options for {path}: {category.Value}");
+                    }
+                }
+
                 namespace Example
                 {
+                    public class CreateModel : PageModel
+                    {
+                        public Product Product { get; set; } = new();
+                    }
+
+                    public class EditModel : PageModel
+                    {
+                        public Product Product { get; set; } = new() { Category = ProductCategories<int>.Kind.Laptop };
+                    }
+
                     public class ProductsController : Controller
                     {
                         public IActionResult Create() => Form(null);
-                        public IActionResult Edit() => Form(new Product { Id = 1, Name = "Apple", CategoryId = 1 });
+                        public IActionResult Edit() => Form(new Product { Id = 1, Name = "Apple", CategoryId = 1, Category = ProductCategories<int>.Kind.Laptop });
                         public IActionResult MissingMode() => PartialView("_FormFields");
                         public IActionResult InvalidMode()
                         {
@@ -194,7 +226,7 @@ namespace Microsoft.VisualStudio.Web.CodeGenerators.Mvc
                             return PartialView("_FormFields");
                         }
 
-                        private IActionResult Form(Product product)
+                        private IActionResult Form(Product? product)
                         {
                             ViewBag.CategoryId = new SelectList(new[] { new { Id = 1, Name = "Fruit" } }, "Id", "Name");
                             return View(product);
@@ -204,12 +236,23 @@ namespace Microsoft.VisualStudio.Web.CodeGenerators.Mvc
                     public class Product
                     {
                         public int Id { get; set; }
-                        public string Name { get; set; }
+                        public string Name { get; set; } = string.Empty;
                         public bool IsActive { get; set; }
                         public int CategoryId { get; set; }
+                        public ProductCategories<int>.Kind Category { get; set; }
                     }
                 }
-                """);
+
+                public static class ProductCategories<T>
+                {
+                    public enum Kind
+                    {
+                        Mobile,
+                        Laptop,
+                        Tablet
+                    }
+                }
+                """");
 
             var startInfo = new ProcessStartInfo(DotNetMuxer.MuxerPathOrDefault())
             {
@@ -262,6 +305,29 @@ namespace Microsoft.VisualStudio.Web.CodeGenerators.Mvc
             Assert.Equal(templateName == "Edit", view.Contains("asp-validation-for=\"CategoryId\"", StringComparison.Ordinal));
         }
 
+        private static async Task GenerateRazorPages(TemporaryFileProvider files, string bootstrapVersion)
+        {
+            var application = new ApplicationInfo("TestApp", files.Root);
+            var actions = CreateActions(application, CreateProjectContext(), new DefaultFileSystem());
+            var source = Path.Combine(GetTemplateRoot(), "RazorPageGenerator", $"Bootstrap{bootstrapVersion}");
+            var model = CreateModel();
+            var pages = Path.Combine(files.Root, "Pages");
+            Directory.CreateDirectory(pages);
+            foreach (var page in new[] { "Create", "Edit" })
+            {
+                var name = $"{page}.cshtml";
+                await actions.AddFileFromTemplateAsync(Path.Combine(pages, name), name, new[] { source },
+                    new RazorPageWithContextTemplateModel(model.ModelType, "Example.ProductContext")
+                    {
+                        NamespaceName = "Example",
+                        PageModelClassName = $"{page}Model",
+                        RazorPageName = page,
+                        ViewDataTypeShortName = model.ModelType.Name,
+                        ModelMetadata = model.ContextProcessingResult.ModelMetadata
+                    });
+            }
+        }
+
         private static ModelTypeAndContextModel CreateModel()
         {
             var metadata = new Mock<IModelMetadata>();
@@ -270,7 +336,8 @@ namespace Microsoft.VisualStudio.Web.CodeGenerators.Mvc
                 new PropertyMetadata(typeof(Product).GetProperty(nameof(Product.Id))) { IsPrimaryKey = true, IsAutoGenerated = true },
                 new PropertyMetadata(typeof(Product).GetProperty(nameof(Product.Name))),
                 new PropertyMetadata(typeof(Product).GetProperty(nameof(Product.IsActive))),
-                new PropertyMetadata(typeof(Product).GetProperty(nameof(Product.CategoryId))) { IsForeignKey = true }
+                new PropertyMetadata(typeof(Product).GetProperty(nameof(Product.CategoryId))) { IsForeignKey = true },
+                new PropertyMetadata(typeof(Product).GetProperty(nameof(Product.Category))) { IsEnum = true }
             });
             return new ModelTypeAndContextModel
             {
@@ -279,7 +346,7 @@ namespace Microsoft.VisualStudio.Web.CodeGenerators.Mvc
             };
         }
 
-        private static EFModelBasedViewScaffolder CreateScaffolder(string root, string bootstrapVersion)
+        private static string GetTemplateRoot()
         {
             var repo = new DirectoryInfo(AppContext.BaseDirectory);
             while (!File.Exists(Path.Combine(repo.FullName, "All.sln")))
@@ -287,7 +354,12 @@ namespace Microsoft.VisualStudio.Web.CodeGenerators.Mvc
                 repo = repo.Parent ?? throw new DirectoryNotFoundException("Could not locate All.sln.");
             }
 
-            var source = Path.Combine(repo.FullName, "src", "Scaffolding", "VS.Web.CG.Mvc", "Templates", "ViewGenerator", $"Bootstrap{bootstrapVersion}");
+            return Path.Combine(repo.FullName, "src", "Scaffolding", "VS.Web.CG.Mvc", "Templates");
+        }
+
+        private static EFModelBasedViewScaffolder CreateScaffolder(string root, string bootstrapVersion)
+        {
+            var source = Path.Combine(GetTemplateRoot(), "ViewGenerator", $"Bootstrap{bootstrapVersion}");
             var destination = bootstrapVersion == "4"
                 ? Path.Combine(root, "Templates", "ViewGenerator_Versioned", "Bootstrap4")
                 : Path.Combine(root, "Templates", "ViewGenerator");
@@ -298,19 +370,27 @@ namespace Microsoft.VisualStudio.Web.CodeGenerators.Mvc
             }
             File.Copy(Path.Combine(source, "..", "Shared", "_FormFields.cshtml"), Path.Combine(destination, "_FormFields.cshtml"));
 
-            var context = new CommonProjectContext
+            var context = CreateProjectContext();
+            var application = new ApplicationInfo("TestApp", root);
+            var fileSystem = new DefaultFileSystem();
+            return new EFModelBasedViewScaffolder(context, application, Mock.Of<IModelTypesLocator>(),
+                Mock.Of<IEntityFrameworkService>(), CreateActions(application, context, fileSystem),
+                Mock.Of<IServiceProvider>(), Mock.Of<ILogger>(), fileSystem);
+        }
+
+        private static CommonProjectContext CreateProjectContext() =>
+            new CommonProjectContext
             {
                 PackageDependencies = Array.Empty<DependencyDescription>(),
                 CompilationAssemblies = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))
                     .Split(Path.PathSeparator)
                     .Select(path => new ResolvedReference(Path.GetFileNameWithoutExtension(path), path))
             };
-            var application = new ApplicationInfo("TestApp", root);
-            var fileSystem = new DefaultFileSystem();
+
+        private static CodeGeneratorActionsService CreateActions(ApplicationInfo application, CommonProjectContext context, DefaultFileSystem fileSystem)
+        {
             var compilation = new RoslynCompilationService(application, new DefaultAssemblyLoadContext(), context);
-            var actions = new CodeGeneratorActionsService(new RazorTemplating(compilation), new FilesLocator(), fileSystem);
-            return new EFModelBasedViewScaffolder(context, application, Mock.Of<IModelTypesLocator>(),
-                Mock.Of<IEntityFrameworkService>(), actions, Mock.Of<IServiceProvider>(), Mock.Of<ILogger>(), fileSystem);
+            return new CodeGeneratorActionsService(new RazorTemplating(compilation), new FilesLocator(), fileSystem);
         }
 
         private class Product
@@ -319,6 +399,7 @@ namespace Microsoft.VisualStudio.Web.CodeGenerators.Mvc
             public string Name { get; set; }
             public bool IsActive { get; set; }
             public int CategoryId { get; set; }
+            public DayOfWeek Category { get; set; }
         }
     }
 }
