@@ -11,6 +11,10 @@ namespace Microsoft.VisualStudio.Web.CodeGeneration.EntityFrameworkCore
         bool IsEnum { get; set; }
         bool IsEnumFlags { get; set; }
         bool IsForeignKey { get; set; }
+        /// <summary>
+        /// Gets or sets whether the property is nullable in the Entity Framework model.
+        /// </summary>
+        bool IsNullable { get; set; }
         bool IsPrimaryKey { get; set; }
         bool IsReadOnly { get; set; }
         string PropertyName { get; set; }

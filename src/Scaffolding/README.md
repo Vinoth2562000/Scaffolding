@@ -2,6 +2,11 @@
 
 ASP.NET scaffolding generates boilerplate code for web apps to speed up development.
 
+Generated MVC and Razor Pages Create/Edit forms include an empty dropdown option for
+foreign keys that are nullable in the Entity Framework model. This allows optional
+relationships to be left unset or cleared. Required foreign keys do not include an
+empty option, including nullable CLR properties configured as required in EF.
+
 For more information on ASP.NET scaffolding, see the following tutorials:
 
 * [Add a model to an ASP.NET Core MVC app](https://docs.microsoft.com/aspnet/core/tutorials/first-mvc-app/adding-model)

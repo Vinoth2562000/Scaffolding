@@ -58,6 +58,8 @@ namespace Microsoft.VisualStudio.Web.CodeGeneration.EntityFrameworkCore
 
         public bool IsForeignKey { get; set; }
 
+        public bool IsNullable { get; set; }
+
         public bool IsPrimaryKey { get; set; }
 
         public bool IsReadOnly { get; set; }
