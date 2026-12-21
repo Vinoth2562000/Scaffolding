@@ -19,6 +19,81 @@ namespace Microsoft.DotNet.Scaffolding.Shared.Tests
     public class ProjectModifierHelperTests : DocumentBuilderTestBase
     {
         [Theory]
+        [InlineData("Service", SyntaxKind.ConstructorDeclaration)]
+        [InlineData("Run", SyntaxKind.MethodDeclaration)]
+        [InlineData("Missing", SyntaxKind.None)]
+        public void GetOriginalMethod_FindsMatchingClassMember(string memberName, SyntaxKind expectedKind)
+        {
+            var root = SyntaxFactory.ParseCompilationUnit("class Service { Service() { } void Run() { } }");
+            var service = Assert.IsType<ClassDeclarationSyntax>(Assert.Single(root.Members));
+
+            var member = ProjectModifierHelper.GetOriginalMethod(service, memberName, new Method());
+
+            if (expectedKind == SyntaxKind.None)
+            {
+                Assert.Null(member);
+            }
+            else
+            {
+                Assert.Equal(expectedKind, member.Kind());
+            }
+        }
+
+        [Fact]
+        public void UpdateVariables_UpdatesEverySnippetInOrder()
+        {
+            var changes = new CodeSnippet[]
+            {
+                new() { Block = "old.Start();", Parent = "old.Configure()" },
+                new() { Block = "old.Stop();", InsertBefore = ["old.Dispose();"] }
+            };
+
+            var updated = ProjectModifierHelper.UpdateVariables(changes, "old", "service");
+
+            Assert.Collection(updated,
+                first =>
+                {
+                    Assert.Equal("service.Start();", first.Block);
+                    Assert.Equal("service.Configure()", first.Parent);
+                },
+                second =>
+                {
+                    Assert.Equal("service.Stop();", second.Block);
+                    Assert.Equal("service.Dispose();", Assert.Single(second.InsertBefore));
+                });
+        }
+
+        [Fact]
+        public async Task ModifyDocumentText_ReplacesAndAppendsWithoutDuplicatingChanges()
+        {
+            const string original = "Before(); Old();";
+            var document = CreateDocument(original);
+            var changes = new CodeSnippet[]
+            {
+                new() { Block = "New();", ReplaceSnippet = ["Old();"] },
+                new() { Block = " After();" }
+            };
+
+            var updated = await ProjectModifierHelper.ModifyDocumentText(document, changes);
+
+            Assert.Equal("Before(); New(); After();", (await updated.GetTextAsync()).ToString());
+            Assert.Equal(original, (await document.GetTextAsync()).ToString());
+            Assert.Null(await ProjectModifierHelper.ModifyDocumentText(updated, changes));
+        }
+
+        [Theory]
+        [InlineData("namespace App; class Program { static void Main() { } }", false)]
+        [InlineData("Run();", true)]
+        public async Task IsUsingTopLevelStatements_ModelTypesLocatorUsesProgramDocument(string source, bool expected)
+        {
+            var program = CreateDocument(source).WithName("Program.cs");
+            var locator = new Mock<IModelTypesLocator>();
+            locator.Setup(m => m.GetAllDocuments()).Returns(new[] { program });
+
+            Assert.Equal(expected, await ProjectModifierHelper.IsUsingTopLevelStatements(locator.Object));
+        }
+
+        [Theory]
         [InlineData(new object[] { new string[] { "Startup.cs", "File.cs", "Test", "", null},
                                    new string[] { "Startup", "File", "", "", "" } })]
         public void GetClassNameTests(string[] classNames, string[] formattedClassNames)

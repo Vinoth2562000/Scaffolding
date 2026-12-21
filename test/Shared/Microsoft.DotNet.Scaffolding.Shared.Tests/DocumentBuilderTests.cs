@@ -2,7 +2,9 @@
 // The .NET Foundation licenses this file to you under the MIT license.
 
 using System;
+using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading.Tasks;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -11,12 +13,162 @@ using Microsoft.CodeAnalysis.Editing;
 using Microsoft.DotNet.Scaffolding.Shared.CodeModifier;
 using Microsoft.DotNet.Scaffolding.Shared.CodeModifier.CodeChange;
 using Microsoft.DotNet.Scaffolding.Shared.Project;
+using Moq;
 using Xunit;
 
 namespace Microsoft.DotNet.Scaffolding.Shared.Tests
 {
     public class DocumentBuilderTests : DocumentBuilderTestBase
     {
+        [Fact]
+        public async Task AddUsings_IncludesOnlyMatchingConditionalUsings()
+        {
+            var editor = await DocumentEditor.CreateAsync(CreateDocument("using System;"));
+            var file = new CodeFile
+            {
+                UsingsWithOptions =
+                [
+                    new() { Block = "System.Text", Options = [CodeChangeOptionStrings.MinimalApp] },
+                    new() { Block = "System.Linq", Options = [CodeChangeOptionStrings.NonMinimalApp] },
+                    new() { Block = "System" }
+                ]
+            };
+            var builder = new DocumentBuilder(editor, file, new MSIdentity.Shared.ConsoleLogger());
+
+            var root = builder.AddUsings(new CodeChangeOptions { IsMinimalApp = true });
+
+            Assert.Equal(new[] { "System", "System.Text" }, root.Usings.Select(u => u.Name.ToString()));
+        }
+
+        [Fact]
+        public void GetModifiedMethod_AppliesOnlyMatchingSignatureAndBodyChanges()
+        {
+            var root = SyntaxFactory.ParseCompilationUnit("class C { int Read(int id) { return id; } }");
+            var original = DocumentBuilder.GetMethodFromSyntaxRoot(root, "Read");
+            var changes = new Method
+            {
+                Attributes = [new() { Block = "Obsolete" }],
+                EditType = new() { Block = "long" },
+                AddParameters =
+                [
+                    new() { Block = "int id" },
+                    new() { Block = "bool enabled" },
+                    new() { Block = "string ignored", Options = [CodeChangeOptionStrings.Skip] }
+                ],
+                CodeChanges =
+                [
+                    new() { Block = "Log();", Prepend = true },
+                    new() { Block = "Skip();", Options = [CodeChangeOptionStrings.Skip] }
+                ]
+            };
+
+            var modified = DocumentBuilder.GetModifiedMethod("C.cs", original, changes, new CodeChangeOptions(), new StringBuilder());
+            var updated = Assert.IsType<MethodDeclarationSyntax>(modified);
+
+            Assert.Equal("Obsolete", Assert.Single(Assert.Single(updated.AttributeLists).Attributes).Name.ToString());
+            Assert.Equal("long", updated.ReturnType.ToString());
+            Assert.Equal(new[] { "int id", "bool enabled" }, updated.ParameterList.Parameters.Select(p => p.ToString()));
+            Assert.Equal(new[] { "Log();", "return id;" }, updated.Body.Statements.Select(s => s.ToString()));
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void UpdateMethod_InsertsRelativeToAnchorAndHonorsCheckBlock(bool insertBefore)
+        {
+            var body = SyntaxFactory.Block(SyntaxFactory.ParseStatement("Anchor();"));
+            var change = new CodeSnippet
+            {
+                Block = "Added();",
+                CheckBlock = "Alternate();",
+                InsertBefore = insertBefore ? ["Missing();", "Anchor();"] : null,
+                InsertAfter = insertBefore ? null : "Anchor();"
+            };
+
+            var updated = Assert.IsType<BlockSyntax>(DocumentBuilder.UpdateMethod(body, change));
+            Assert.Equal(insertBefore ? new[] { "Added();", "Anchor();" } : new[] { "Anchor();", "Added();" },
+                updated.Statements.Select(s => s.ToString()));
+
+            var guardedBody = body.AddStatements(SyntaxFactory.ParseStatement("Alternate();"));
+            Assert.Same(guardedBody, DocumentBuilder.UpdateMethod(guardedBody, change));
+        }
+
+        [Theory]
+        [InlineData("Configure();", false)]
+        [InlineData("Configure((options) => { Existing(); });", true)]
+        public void ModifyMethod_AddsOrUpdatesLambda(string source, bool hasExistingLambda)
+        {
+            var root = SyntaxFactory.ParseCompilationUnit(source);
+            var change = new CodeSnippet
+            {
+                CodeChangeType = CodeChangeType.Lambda,
+                Parent = "Configure(",
+                Parameter = "options",
+                Block = "Added();"
+            };
+
+            var updated = DocumentBuilder.ModifyMethod(root, change);
+
+            var lambda = Assert.Single(updated.DescendantNodes().OfType<LambdaExpressionSyntax>());
+            Assert.Equal("options", Assert.Single(lambda.DescendantNodes().OfType<ParameterSyntax>()).Identifier.ValueText);
+            var body = Assert.IsType<BlockSyntax>(lambda.Body);
+            Assert.Equal(hasExistingLambda ? new[] { "Existing();", "Added();" } : new[] { "Added();" },
+                body.Statements.Select(s => s.ToString()));
+        }
+
+        [Fact]
+        public void ModifyMethod_ExtendsSelectedExpression()
+        {
+            var root = SyntaxFactory.ParseCompilationUnit("Configure(); Other();");
+            var change = new CodeSnippet { CodeChangeType = CodeChangeType.MemberAccess, Parent = "Configure();", Block = "Build()" };
+
+            var updated = DocumentBuilder.ModifyMethod(root, change);
+
+            Assert.Equal(new[] { "Configure().Build();", "Other();" },
+                updated.DescendantNodes().OfType<ExpressionStatementSyntax>().Select(s => s.ToString()));
+        }
+
+        [Fact]
+        public async Task WriteToClassFileAsync_WritesEditedDocument()
+        {
+            var editor = await DocumentEditor.CreateAsync(CreateDocument("class Original { }"));
+            var builder = new DocumentBuilder(editor, new CodeFile(), new MSIdentity.Shared.ConsoleLogger());
+            editor.ReplaceNode(editor.OriginalRoot, SyntaxFactory.ParseCompilationUnit("class Updated { }"));
+            var path = Path.GetTempFileName();
+
+            try
+            {
+                await builder.WriteToClassFileAsync(path);
+
+                Assert.Equal("class Updated { }", await File.ReadAllTextAsync(path));
+            }
+            finally
+            {
+                File.Delete(path);
+            }
+        }
+
+        [Fact]
+        public async Task ApplyTextReplacements_WritesOnlyMatchingChanges()
+        {
+            const string original = "Old();";
+            var document = CreateDocument(original).WithName("Program.cs");
+            var file = new CodeFile
+            {
+                Replacements =
+                [
+                    new() { ReplaceSnippet = [original], Block = "New();" },
+                    new() { Block = "Skip();", Options = [CodeChangeOptionStrings.Skip] }
+                ]
+            };
+            var fileSystem = new Mock<IFileSystem>(MockBehavior.Strict);
+            fileSystem.Setup(fs => fs.WriteAllText("Program.cs", "New();"));
+
+            await DocumentBuilder.ApplyTextReplacements(file, document, new CodeChangeOptions(), fileSystem.Object);
+
+            fileSystem.Verify(fs => fs.WriteAllText("Program.cs", "New();"), Times.Once);
+        }
+
         [Theory]
         [InlineData(new object[] { new string[] { "System", "System.Test", "System.Data", "", null } })]
         public async Task AddUsingsTest(string[] usings)
