@@ -26,7 +26,7 @@ namespace Microsoft.VisualStudio.Web.CodeGenerators.Mvc.Identity
         private IFileSystem _fileSystem;
         private ILogger _logger;
 
-        private Type[] _projectTypes;
+        private ReflectedTypesProvider _reflectedTypesProvider;
 
         public IdentityGeneratorTemplateModelBuilder(
             IdentityGeneratorCommandLineModel commandlineModel,
@@ -509,35 +509,35 @@ namespace Microsoft.VisualStudio.Web.CodeGenerators.Mvc.Identity
 
         private async Task<Type> FindExistingType(string type)
         {
-            _projectTypes ??= await GetProjectTypes();
-            return _projectTypes.FirstOrDefault(
+            if (_reflectedTypesProvider == null)
+            {
+                var compilation = await _workspace.CurrentSolution.Projects
+                    .Where(p => p.AssemblyName == _projectContext.AssemblyName)
+                    .First()
+                    .GetCompilationAsync();
+
+                _reflectedTypesProvider = new ReflectedTypesProvider(
+                    compilation,
+                    null,
+                    _projectContext,
+                    _loader,
+                    _logger);
+
+                if (_reflectedTypesProvider.GetCompilationErrors() != null &&
+                    _reflectedTypesProvider.GetCompilationErrors().Any())
+                {
+                    // Failed to build the project.
+                    throw new InvalidOperationException(
+                        string.Format(MessageStrings.CompilationFailedMessage,
+                            Environment.NewLine,
+                            string.Join(Environment.NewLine, _reflectedTypesProvider.GetCompilationErrors())));
+                }
+
+            }
+            //get all types and return the one with the same name. There should be no duplicates so only one should match.
+            return _reflectedTypesProvider.GetAllTypesInProject().FirstOrDefault(
                 r => r.Name.Equals(type, StringComparison.OrdinalIgnoreCase) ||
                      r.FullName.Equals(type, StringComparison.OrdinalIgnoreCase));
-        }
-
-        private async Task<Type[]> GetProjectTypes()
-        {
-            // The build output includes source generator output and uses the project's compiler settings.
-            if (File.Exists(_projectContext.AssemblyFullPath))
-            {
-                using var stream = File.OpenRead(_projectContext.AssemblyFullPath);
-                return _loader.LoadStream(stream, symbols: null).GetTypes();
-            }
-
-            var compilation = await _workspace.CurrentSolution.Projects
-                .First(p => p.AssemblyName == _projectContext.AssemblyName)
-                .GetCompilationAsync();
-            var reflectedTypes = new ReflectedTypesProvider(compilation, null, _projectContext, _loader, _logger);
-            var compilationErrors = reflectedTypes.GetCompilationErrors();
-            if (compilationErrors != null && compilationErrors.Any())
-            {
-                throw new InvalidOperationException(
-                    string.Format(MessageStrings.CompilationFailedMessage,
-                        Environment.NewLine,
-                        string.Join(Environment.NewLine, compilationErrors)));
-            }
-
-            return reflectedTypes.GetAllTypesInProject(throwOnError: true);
         }
 
         private void ValidateCommandLine(IdentityGeneratorCommandLineModel model)
