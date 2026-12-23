@@ -1,10 +1,14 @@
 // Licensed to the .NET Foundation under one or more agreements.
 // The .NET Foundation licenses this file to you under the MIT license.
 
+using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Threading.Tasks;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.DotNet.Scaffolding.Shared;
 using Microsoft.DotNet.Scaffolding.Shared.ProjectModel;
 using Microsoft.Extensions.ProjectModel;
@@ -70,6 +74,95 @@ namespace Microsoft.VisualStudio.Web.CodeGenerators.Mvc
                 Assert.Equal("IdentityUser", templateModel.UserClass);
                 Assert.False(templateModel.IsGenerateCustomUser);
             }
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public async Task ValidateAndBuild_FindsExistingUserWithPartialMethod(bool useGenerator)
+        {
+            const string source = """
+                namespace Sample
+                {
+                    public partial class AppUser : Microsoft.AspNetCore.Identity.IdentityUser
+                    {
+                        public partial bool TryGetId(out int id);
+                    }
+                }
+                public static class Program
+                {
+                    public static void Main() { }
+                }
+                """;
+            using var files = new TemporaryFileProvider();
+            var assemblyName = "IdentityProject" + Guid.NewGuid().ToString("N");
+            var assemblyPath = Path.Combine(files.Root, assemblyName + ".dll");
+            var references = ((string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES"))
+                .Split(Path.PathSeparator)
+                .Append(typeof(IdentityUser).Assembly.Location)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+
+            var compilationItems = new List<string> { "Program.cs" };
+            files.Add("Program.cs", source);
+            if (useGenerator)
+            {
+                var parseOptions = new CSharpParseOptions(LanguageVersion.CSharp9);
+                var compilation = CSharpCompilation.Create(assemblyName,
+                    new[] { CSharpSyntaxTree.ParseText(source, parseOptions) },
+                    references.Select(path => MetadataReference.CreateFromFile(path)),
+                    new CSharpCompilationOptions(OutputKind.ConsoleApplication));
+                CSharpGeneratorDriver.Create(new[] { new UserMethodGenerator() }, parseOptions: parseOptions)
+                    .RunGeneratorsAndUpdateCompilation(compilation, out var generatedCompilation, out _);
+                var result = generatedCompilation.Emit(assemblyPath);
+                Assert.True(result.Success, string.Join(Environment.NewLine, result.Diagnostics));
+            }
+            else
+            {
+                files.Add("AppUser.cs", UserMethodGenerator.Implementation);
+                compilationItems.Add("AppUser.cs");
+            }
+
+            var context = new CommonProjectContext
+            {
+                ProjectName = assemblyName,
+                ProjectFullPath = Path.Combine(files.Root, assemblyName + ".csproj"),
+                AssemblyName = assemblyName,
+                AssemblyFullPath = assemblyPath,
+                RootNamespace = "Sample",
+                CompilationItems = compilationItems,
+                CompilationAssemblies = references.Select(path => new ResolvedReference(Path.GetFileNameWithoutExtension(path), path)),
+                PackageDependencies = Array.Empty<DependencyDescription>()
+            };
+            using var workspace = new RoslynWorkspace(context);
+            var builder = new IdentityGeneratorTemplateModelBuilder(
+                new IdentityGeneratorCommandLineModel { UserClass = "Sample.AppUser", DatabaseProviderString = "sqlite" },
+                new ApplicationInfo(assemblyName, files.Root),
+                context, workspace, _loader, SimulationModeFileSystem.Instance, new ConsoleLogger());
+
+            var model = await builder.ValidateAndBuild();
+
+            Assert.False(model.IsGenerateCustomUser);
+            Assert.Equal("Sample.AppUser", builder.UserType.FullName);
+        }
+
+#pragma warning disable RS1042 // This test generator is instantiated directly, not loaded by the compiler.
+        private sealed class UserMethodGenerator : ISourceGenerator
+#pragma warning restore RS1042
+        {
+            internal const string Implementation = """
+                namespace Sample
+                {
+                    public partial class AppUser
+                    {
+                        public partial bool TryGetId(out int id) { id = 42; return true; }
+                    }
+                }
+                """;
+
+            public void Initialize(GeneratorInitializationContext context) { }
+
+            public void Execute(GeneratorExecutionContext context) => context.AddSource("AppUser.g.cs", Implementation);
         }
 
         private static readonly string LayoutFileLocationTestProjectBasePath = "c:\\users\\test\\source\\repos\\Test1\\";
