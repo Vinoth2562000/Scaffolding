@@ -6,8 +6,6 @@ When `dotnet aspnet-codegenerator` scaffolds an MVC controller with Entity Frame
 
 Project-local Create and Edit templates keep their own field markup unless they opt in by starting with the `@* SharedFormFields *@` Razor comment. When `Model.UseSharedFormFields` is `true`, emit the partial and pass a Boolean `IsEditForm` value in its `ViewData` (`false` for Create, `true` for Edit). Otherwise, render `Model.FormFields` inline. Scaffolding generates the partial only when both selected templates opt in.
 
-Identity scaffolding looks up existing user and database context types in the project's build output when available. If your project uses source generators, build it before scaffolding in Visual Studio or using `dotnet aspnet-codegenerator` with `--no-build`.
-
 For more information on ASP.NET scaffolding, see the following tutorials:
 
 * [Add a model to an ASP.NET Core MVC app](https://docs.microsoft.com/aspnet/core/tutorials/first-mvc-app/adding-model)
