@@ -428,22 +428,14 @@ namespace Microsoft.DotNet.Tools.Scaffold.Interactive.Flow.Steps
                 return [];
             }
 
-            // Preserve the SearchOption overload's matching and attribute behavior.
-            var projectSearchOptions = new EnumerationOptions
-            {
-                RecurseSubdirectories = true,
-                IgnoreInaccessible = true,
-                AttributesToSkip = 0,
-                MatchType = MatchType.Win32
-            };
-            List<string> projects = _fileSystem.EnumerateFiles(workingDirectory, "*.csproj", projectSearchOptions).ToList();
+            List<string> projects = _fileSystem.EnumerateFiles(workingDirectory, "*.csproj", SearchOption.AllDirectories).ToList();
             var slnFiles = _fileSystem.EnumerateFiles(workingDirectory, "*.sln", SearchOption.TopDirectoryOnly).ToList();
             List<string> projectsFromSlnFiles = GetProjectsFromSolutionFiles(slnFiles, workingDirectory);
             projects = AddUniqueProjects(projects, projectsFromSlnFiles);
 
             if (projects.Count == 0)
             {
-                projects = _fileSystem.EnumerateFiles(workingDirectory, "*.csproj", projectSearchOptions).ToList();
+                projects = _fileSystem.EnumerateFiles(workingDirectory, "*.csproj", SearchOption.AllDirectories).ToList();
             }
 
             return projects.Select(x => new StepOption() { Name = GetProjectDisplayName(x), Value = x }).ToList();
@@ -473,41 +465,13 @@ namespace Microsoft.DotNet.Tools.Scaffold.Interactive.Flow.Steps
             {
                 var normalizedPath = StringUtil.NormalizePathSeparators(projectPath);
                 var projectName = Path.GetFileName(normalizedPath);
-                if (!baseProjectNames.Contains(projectName, StringComparer.OrdinalIgnoreCase) &&
-                    CanReadSolutionProject(normalizedPath))
+                if (!baseProjectNames.Contains(projectName, StringComparer.OrdinalIgnoreCase))
                 {
                     baseList.Add(normalizedPath);
                 }
             }
 
             return baseList;
-        }
-
-        private bool CanReadSolutionProject(string projectPath)
-        {
-            const int sharingViolationHResult = unchecked((int)0x80070020); // HRESULT_FROM_WIN32(ERROR_SHARING_VIOLATION)
-
-            try
-            {
-                using var projectStream = _fileSystem.OpenFileStream(projectPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                return true;
-            }
-            catch (UnauthorizedAccessException)
-            {
-                return false;
-            }
-            catch (FileNotFoundException)
-            {
-                return false;
-            }
-            catch (DirectoryNotFoundException)
-            {
-                return false;
-            }
-            catch (IOException ex) when (ex.HResult == sharingViolationHResult)
-            {
-                return false;
-            }
         }
 
         /// <summary>

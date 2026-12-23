@@ -31,8 +31,6 @@ public interface IFileSystem
 
     IEnumerable<string> EnumerateFiles(string path, string searchPattern, SearchOption searchOption);
 
-    IEnumerable<string> EnumerateFiles(string path, string searchPattern, EnumerationOptions options);
-
     void DeleteFile(string filePath);
 
     void CopyFile(string sourcePath, string destinationPath, bool overwrite);

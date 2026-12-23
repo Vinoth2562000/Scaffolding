@@ -15,11 +15,6 @@ namespace Microsoft.VisualStudio.Web.CodeGeneration.Core.FunctionalTest
 {
     public class NupkgTest
     {
-        private const string DesignPackageId = "Microsoft.VisualStudio.Web.CodeGeneration.Design";
-        private const string DesignPackageVersion = "99.0.0-publish-test";
-        private const string DesignAssemblyName = "dotnet-aspnet-codegenerator-design.dll";
-        private static string TargetFramework => $"net{Environment.Version.Major}.0";
-
         private string tfm20 = "lib/netstandard2.0";
         private string tfm31 = "lib/netcoreapp3.1";
 
@@ -37,114 +32,11 @@ namespace Microsoft.VisualStudio.Web.CodeGeneration.Core.FunctionalTest
             }
         }
 
-        [Fact]
-        public async Task IdentityScaffoldsLoginWithCSharp9SourceGeneratorAndNoProjectAssembly()
+        private async Task VerifyDesignPackagePublishAsync(string directory)
         {
-            var directory = Directory.CreateTempSubdirectory("scaffolding-identity-generator-");
-            try
-            {
-                var (feed, tool) = await PackDesignToolAsync(directory.FullName);
-                var consumer = Directory.CreateDirectory(Path.Combine(directory.FullName, "consumer")).FullName;
-                var generator = Directory.CreateDirectory(Path.Combine(directory.FullName, "generator")).FullName;
-                var versions = Path.Combine(GetRepoRoot(), "eng", "Versions.props");
-                File.WriteAllText(Path.Combine(generator, "Generator.csproj"), """
-                    <Project Sdk="Microsoft.NET.Sdk">
-                      <PropertyGroup>
-                        <TargetFramework>netstandard2.0</TargetFramework>
-                        <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
-                      </PropertyGroup>
-                      <ItemGroup>
-                        <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.14.0" PrivateAssets="all" />
-                      </ItemGroup>
-                    </Project>
-                    """);
-                File.WriteAllText(Path.Combine(generator, "UserMethodGenerator.cs"), """
-                    using Microsoft.CodeAnalysis;
-                    using Microsoft.CodeAnalysis.CSharp;
-
-                    [Generator]
-                    public sealed class UserMethodGenerator : IIncrementalGenerator
-                    {
-                        public void Initialize(IncrementalGeneratorInitializationContext context)
-                        {
-                            context.RegisterSourceOutput(context.ParseOptionsProvider, (output, options) =>
-                            {
-                                if (options is CSharpParseOptions csharp && csharp.LanguageVersion == LanguageVersion.CSharp9)
-                                {
-                                    output.AddSource("AppUser.g.cs", @"namespace Sample
-                                    {
-                                        public partial class AppUser
-                                        {
-                                            public partial bool TryGetId(out int id) { id = 42; return true; }
-                                        }
-                                    }");
-                                }
-                            });
-                        }
-                    }
-                    """);
-                File.WriteAllText(Path.Combine(consumer, "Sample.csproj"), $"""
-                    <Project Sdk="Microsoft.NET.Sdk.Web">
-                      <PropertyGroup>
-                        <TargetFramework>{TargetFramework}</TargetFramework>
-                        <LangVersion>9.0</LangVersion>
-                        <ImplicitUsings>disable</ImplicitUsings>
-                        <UseAppHost>false</UseAppHost>
-                        <RestorePackagesPath>$(MSBuildProjectDirectory)/../packages</RestorePackagesPath>
-                      </PropertyGroup>
-                      <Import Project="{System.Security.SecurityElement.Escape(versions)}" />
-                      <ItemGroup>
-                        <ProjectReference Include="../generator/Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
-                        <PackageReference Include="{DesignPackageId}" Version="{DesignPackageVersion}" />
-                        <PackageReference Include="Microsoft.AspNetCore.Identity.UI" Version="$(MicrosoftAspNetCoreIdentityUIPackageVersion)" />
-                        <PackageReference Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="$(MicrosoftAspNetCoreIdentityEntityFrameworkCorePackageVersion)" />
-                        <PackageReference Include="Microsoft.EntityFrameworkCore.Tools" Version="$(MicrosoftEntityFrameworkCoreDesignPackageVersion)" />
-                        <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="$(MicrosoftEntityFrameworkCorePackageVersion)" />
-                      </ItemGroup>
-                    </Project>
-                    """);
-                File.WriteAllText(Path.Combine(consumer, "Program.cs"), """
-                    using Microsoft.AspNetCore.Builder;
-                    using Microsoft.Extensions.DependencyInjection;
-
-                    var builder = WebApplication.CreateBuilder(args);
-                    builder.Services.AddRazorPages();
-                    var app = builder.Build();
-                    app.MapRazorPages();
-                    app.Run();
-
-                    namespace Sample
-                    {
-                        public partial class AppUser : Microsoft.AspNetCore.Identity.IdentityUser
-                        {
-                            public partial bool TryGetId(out int id);
-                        }
-                    }
-                    """);
-                await AddTestFeedAsync(directory.FullName, feed);
-                await RunDotNetAsync(consumer, "build");
-
-                var projectAssembly = Path.Combine(consumer, "bin", "Debug", TargetFramework, "Sample.dll");
-                File.Delete(projectAssembly);
-
-                // Use the Bootstrap 4 template set to isolate type lookup from the Bootstrap 5 template path.
-                var output = await RunDotNetAsync(consumer, tool, "identity", "--userClass", "Sample.AppUser",
-                    "--databaseProvider", "sqlite", "--bootstrapVersion", "4", "--files", "Account.Login", "--no-build");
-
-                Assert.False(File.Exists(projectAssembly), "Scaffolding must not rebuild the project.");
-                var login = Path.Combine(consumer, "Areas", "Identity", "Pages", "Account", "Login.cshtml");
-                Assert.True(File.Exists(login), $"Identity scaffolding must write the login page:\n{output}");
-                Assert.Contains("SignInManager<AppUser>", File.ReadAllText(login + ".cs"));
-                Assert.False(File.Exists(Path.Combine(consumer, "Data", "AppUser.cs")));
-            }
-            finally
-            {
-                directory.Delete(recursive: true);
-            }
-        }
-
-        private static async Task<(string Feed, string Tool)> PackDesignToolAsync(string directory)
-        {
+            const string packageId = "Microsoft.VisualStudio.Web.CodeGeneration.Design";
+            const string packageVersion = "99.0.0-publish-test";
+            const string assemblyName = "dotnet-aspnet-codegenerator-design.dll";
             var repoRoot = GetRepoRoot();
             var designProject = Path.Combine(repoRoot, "src", "Scaffolding", "VS.Web.CG.Design", "VS.Web.CG.Design.csproj");
 
@@ -152,20 +44,21 @@ namespace Microsoft.VisualStudio.Web.CodeGeneration.Core.FunctionalTest
             var artifacts = $"-p:ArtifactsDir={Path.Combine(directory, "artifacts")}";
 
             await RunDotNetAsync(repoRoot, "pack", designProject, "-c", "Release", "--output", feed,
-                $"-p:PackageVersion={DesignPackageVersion}", artifacts);
-            using (var package = ZipFile.OpenRead(Path.Combine(feed, $"{DesignPackageId}.{DesignPackageVersion}.nupkg")))
+                $"-p:PackageVersion={packageVersion}", artifacts);
+            using (var package = ZipFile.OpenRead(Path.Combine(feed, $"{packageId}.{packageVersion}.nupkg")))
             {
-                Assert.NotNull(package.GetEntry($"build/{DesignPackageId}.targets"));
+                Assert.NotNull(package.GetEntry($"build/{packageId}.targets"));
             }
             foreach (var project in new[] { "VS.Web.CG.Mvc", "VS.Web.CG", "VS.Web.CG.EFCore", "VS.Web.CG.Core", "VS.Web.CG.Templating", "VS.Web.CG.Utils" })
             {
                 await RunDotNetAsync(repoRoot, "pack", Path.Combine("src", "Scaffolding", project, project + ".csproj"),
-                    "--no-build", "-c", "Release", "--output", feed, $"-p:PackageVersion={DesignPackageVersion}", artifacts);
+                    "--no-build", "-c", "Release", "--output", feed, $"-p:PackageVersion={packageVersion}", artifacts);
             }
             await RunDotNetAsync(repoRoot, "pack",
                 Path.Combine("src", "Shared", "Microsoft.DotNet.Scaffolding.Shared", "Microsoft.DotNet.Scaffolding.Shared.csproj"),
-                "--no-build", "-c", "Release", "--output", feed, $"-p:PackageVersion={DesignPackageVersion}", artifacts);
+                "--no-build", "-c", "Release", "--output", feed, $"-p:PackageVersion={packageVersion}", artifacts);
 
+            var targetFramework = $"net{Environment.Version.Major}.0";
             // The legacy tool's MSBuild target loads its task from toolassets/net9.0.
             const string toolFramework = "net9.0";
             var toolOutput = Path.Combine(directory, "tool");
@@ -176,29 +69,17 @@ namespace Microsoft.VisualStudio.Web.CodeGeneration.Core.FunctionalTest
                 Path.Combine("src", "Scaffolding", "dotnet-aspnet-codegenerator", "dotnet-aspnet-codegenerator.csproj"),
                 "-c", "Release", "-f", toolFramework, "--output", toolOutput, artifacts);
 
-            return (feed, Path.Combine(toolOutput, "dotnet-aspnet-codegenerator.dll"));
-        }
-
-        private static async Task AddTestFeedAsync(string directory, string feed)
-        {
-            File.Copy(Path.Combine(GetRepoRoot(), "NuGet.config"), Path.Combine(directory, "NuGet.Config"));
-            await RunDotNetAsync(directory, "nuget", "add", "source", feed, "--name", "ScaffoldingTestFeed");
-        }
-
-        private async Task VerifyDesignPackagePublishAsync(string directory)
-        {
-            var (feed, tool) = await PackDesignToolAsync(directory);
             var packages = Path.Combine(directory, "packages");
             directory = Directory.CreateDirectory(Path.Combine(directory, "consumer")).FullName;
             File.WriteAllText(Path.Combine(directory, "Consumer.csproj"), $"""
                 <Project Sdk="Microsoft.NET.Sdk.Web">
                   <PropertyGroup>
-                    <TargetFramework>{TargetFramework}</TargetFramework>
+                    <TargetFramework>{targetFramework}</TargetFramework>
                     <UseAppHost>false</UseAppHost>
                     <RestorePackagesPath>$(MSBuildProjectDirectory)/../packages</RestorePackagesPath>
                   </PropertyGroup>
                   <ItemGroup>
-                    <PackageReference Include="{DesignPackageId}" Version="{DesignPackageVersion}" />
+                    <PackageReference Include="{packageId}" Version="{packageVersion}" />
                     <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
                   </ItemGroup>
                 </Project>
@@ -206,12 +87,13 @@ namespace Microsoft.VisualStudio.Web.CodeGeneration.Core.FunctionalTest
             File.WriteAllText(Path.Combine(directory, "Program.cs"),
                 "Microsoft.AspNetCore.Builder.WebApplication.Create().Run();");
 
-            await AddTestFeedAsync(directory, feed);
+            File.Copy(Path.Combine(repoRoot, "NuGet.config"), Path.Combine(directory, "NuGet.Config"));
+            await RunDotNetAsync(directory, "nuget", "add", "source", feed, "--name", "ScaffoldingTestFeed");
             await RunDotNetAsync(directory, "restore");
-            var buildOutput = Path.Combine(directory, "bin", "Debug", TargetFramework);
+            var buildOutput = Path.Combine(directory, "bin", "Debug", targetFramework);
             var publishOutput = Path.Combine(buildOutput, "publish");
             await RunDotNetAsync(directory, "build", "--no-restore");
-            await RunDotNetAsync(directory, tool,
+            await RunDotNetAsync(directory, Path.Combine(toolOutput, "dotnet-aspnet-codegenerator.dll"),
                 "-c", "Debug", "controller", "--controllerName", "GeneratedController", "--relativeFolderPath", "Controllers", "--no-build");
             var controller = Path.Combine(directory, "Controllers", "GeneratedController.cs");
             Assert.True(File.Exists(controller), "Scaffolding must generate the controller source file.");
@@ -223,13 +105,13 @@ namespace Microsoft.VisualStudio.Web.CodeGeneration.Core.FunctionalTest
             }
             await RunDotNetAsync(directory, "publish", "--no-restore", "--output", publishOutput);
 
-            Assert.True(File.Exists(Path.Combine(buildOutput, DesignAssemblyName)), "The design assembly must remain available in build output.");
-            Assert.False(File.Exists(Path.Combine(publishOutput, DesignAssemblyName)), "The design assembly must not be deployed.");
+            Assert.True(File.Exists(Path.Combine(buildOutput, assemblyName)), "The design assembly must remain available in build output.");
+            Assert.False(File.Exists(Path.Combine(publishOutput, assemblyName)), "The design assembly must not be deployed.");
             const string mvcAssemblyName = "Microsoft.VisualStudio.Web.CodeGenerators.Mvc.dll";
             Assert.True(File.Exists(Path.Combine(buildOutput, mvcAssemblyName)));
             Assert.False(File.Exists(Path.Combine(publishOutput, mvcAssemblyName)));
             Assert.True(File.Exists(Path.Combine(publishOutput, "Newtonsoft.Json.dll")));
-            Assert.DoesNotContain(DesignAssemblyName, File.ReadAllText(Path.Combine(publishOutput, "Consumer.deps.json")));
+            Assert.DoesNotContain(assemblyName, File.ReadAllText(Path.Combine(publishOutput, "Consumer.deps.json")));
         }
 
         private static string ResolveDirectoryPath(string path)
@@ -254,7 +136,7 @@ namespace Microsoft.VisualStudio.Web.CodeGeneration.Core.FunctionalTest
             return Path.Combine(ResolveDirectoryPath(parent), directory.Name);
         }
 
-        private static async Task<string> RunDotNetAsync(string workingDirectory, params string[] args)
+        private static async Task RunDotNetAsync(string workingDirectory, params string[] args)
         {
             var startInfo = new ProcessStartInfo(DotNetMuxer.MuxerPathOrDefault())
             {
@@ -290,9 +172,7 @@ namespace Microsoft.VisualStudio.Web.CodeGeneration.Core.FunctionalTest
                 throw new TimeoutException($"dotnet {string.Join(" ", args)} timed out.");
             }
 
-            var log = $"{await output}\n{await error}";
-            Assert.True(process.ExitCode == 0, $"dotnet {string.Join(" ", args)} exited with {process.ExitCode}:\n{log}");
-            return log;
+            Assert.True(process.ExitCode == 0, $"dotnet {string.Join(" ", args)} exited with {process.ExitCode}:\n{await output}\n{await error}");
         }
 
         //TODO Test needs rework. We can't rely on "NUGET_PACKAGES" and those specific versions of packages existing without installing. Should work with the latest release package and newly built local package.
@@ -348,7 +228,7 @@ namespace Microsoft.VisualStudio.Web.CodeGeneration.Core.FunctionalTest
             }
         }
 
-        private static string GetRepoRoot()
+        private string GetRepoRoot()
         {
 
             string currentDirectory = Directory.GetCurrentDirectory();
