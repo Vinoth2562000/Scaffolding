@@ -6,8 +6,11 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Razor.Hosting;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Metadata.Conventions;
 using Microsoft.DotNet.Scaffolding.Shared;
 using Microsoft.DotNet.Scaffolding.Shared.Project;
 using Microsoft.DotNet.Scaffolding.Shared.ProjectModel;
@@ -131,6 +134,38 @@ namespace Microsoft.VisualStudio.Web.CodeGenerators.Mvc
             options.Force = true;
             await scaffolder.GenerateViews(views, options, model, output);
             Assert.Contains("@model Example.Product", File.ReadAllText(partial));
+        }
+
+        [Theory]
+        [InlineData("4")]
+        [InlineData("5")]
+        public async Task DeleteViewHasValidClosingTagsForSelfReferencingNavigation(string bootstrapVersion)
+        {
+            using var files = new TemporaryFileProvider();
+            var scaffolder = CreateScaffolder(files.Root, bootstrapVersion);
+            var builder = new ModelBuilder(new ConventionSet());
+            var category = builder.Entity<CategoryModel>();
+            category.HasKey(model => model.Id);
+            category.Property(model => model.Name);
+            category.HasOne(model => model.Parent).WithMany().HasForeignKey(model => model.ParentId);
+            var entity = builder.FinalizeModel().FindEntityType(typeof(CategoryModel));
+            var model = new ModelTypeAndContextModel
+            {
+                ModelType = new ModelType { Name = nameof(CategoryModel), FullName = "Example.CategoryModel" },
+                ContextProcessingResult = new ContextProcessingResult { ModelMetadata = new ModelMetadata(entity, typeof(DbContext)) }
+            };
+            var output = Path.Combine(files.Root, "Views", "Categories");
+
+            await scaffolder.GenerateViews(
+                new Dictionary<string, string> { ["Delete"] = "Delete" },
+                new ViewGeneratorModel { BootstrapVersion = bootstrapVersion, UseDefaultLayout = true },
+                model, output);
+
+            var view = File.ReadAllText(Path.Combine(output, "Delete.cshtml"));
+            Assert.Contains("@Html.DisplayNameFor(model => model.Parent)", view);
+            Assert.Contains("@Html.DisplayFor(model => model.Parent.Id)", view);
+            Assert.Equal(new[] { "</dt>", "</dd>", "</dt>", "</dd>" },
+                Regex.Matches(view, @"</d[td]\b[^>]*>").Select(match => match.Value));
         }
 
         [Theory]
@@ -513,6 +548,14 @@ namespace Microsoft.VisualStudio.Web.CodeGenerators.Mvc
             public string Name { get; set; }
             public bool IsActive { get; set; }
             public int CategoryId { get; set; }
+        }
+
+        private class CategoryModel
+        {
+            public int Id { get; set; }
+            public string Name { get; set; }
+            public int? ParentId { get; set; }
+            public CategoryModel Parent { get; set; }
         }
     }
 }
