@@ -28,13 +28,11 @@ namespace Microsoft.DotNet.Tools.Scaffold.AspNet.Templates.net9.RazorPages
 
     string modelName = Model.ModelInfo.ModelTypeName;
     string modelNameCapitalized = Model.ModelInfo.ModelTypeNameCapitalized;
-    string modelNameLowerVariant = modelName.ToLowerInvariant();
     string dbContextNamespace = string.IsNullOrEmpty(Model.DbContextInfo.DbContextNamespace) ? string.Empty : Model.DbContextInfo.DbContextNamespace;
     string dbContextName = Model.DbContextInfo.DbContextClassName;
     string entitySetName = Model.DbContextInfo.EntitySetVariableName ?? modelName;
     string modelNamespace = Model.ModelInfo.ModelNamespace;
     string primaryKeyName = Model.ModelInfo.PrimaryKeyName;
-    string primaryKeyNameLowerInv = primaryKeyName.ToLowerInvariant();
     string primaryKeyTypeName = Model.ModelInfo.PrimaryKeyTypeName;
 
             this.Write("using Microsoft.AspNetCore.Mvc;\r\nusing Microsoft.AspNetCore.Mvc.RazorPages;\r\nusin" +
@@ -79,45 +77,23 @@ namespace Microsoft.DotNet.Tools.Scaffold.AspNet.Templates.net9.RazorPages
             this.Write(this.ToStringHelper.ToStringWithCulture(modelNameCapitalized));
             this.Write(" { get; set; } = default!;\r\n\r\n    public async Task<IActionResult> OnGetAsync(");
             this.Write(this.ToStringHelper.ToStringWithCulture(primaryKeyTypeName));
-            this.Write("? ");
-            this.Write(this.ToStringHelper.ToStringWithCulture(primaryKeyNameLowerInv));
-            this.Write(")\r\n    {\r\n        if (");
-            this.Write(this.ToStringHelper.ToStringWithCulture(primaryKeyNameLowerInv));
-            this.Write(" is null)\r\n        {\r\n            return NotFound();\r\n        }\r\n\r\n        var ");
-            this.Write(this.ToStringHelper.ToStringWithCulture(modelNameLowerVariant));
-            this.Write(" = await _context.");
+            this.Write("? id)\r\n    {\r\n        if (id is null)\r\n        {\r\n            return NotFound();\r" +
+                    "\n        }\r\n\r\n        var entity = await _context.");
             this.Write(this.ToStringHelper.ToStringWithCulture(entitySetName));
             this.Write(".FirstOrDefaultAsync(m => m.");
             this.Write(this.ToStringHelper.ToStringWithCulture(primaryKeyName));
-            this.Write(" == ");
-            this.Write(this.ToStringHelper.ToStringWithCulture(primaryKeyNameLowerInv));
-            this.Write(");\r\n        if (");
-            this.Write(this.ToStringHelper.ToStringWithCulture(modelNameLowerVariant));
-            this.Write(" is null)\r\n        {\r\n            return NotFound();\r\n        }\r\n        else\r\n  " +
-                    "      {\r\n            ");
+            this.Write(" == id);\r\n        if (entity is null)\r\n        {\r\n            return NotFound();\r" +
+                    "\n        }\r\n        else\r\n        {\r\n            ");
             this.Write(this.ToStringHelper.ToStringWithCulture(modelNameCapitalized));
-            this.Write(" = ");
-            this.Write(this.ToStringHelper.ToStringWithCulture(modelNameLowerVariant));
-            this.Write(";\r\n        }\r\n\r\n        return Page();\r\n    }\r\n\r\n    public async Task<IActionRes" +
-                    "ult> OnPostAsync(");
+            this.Write(" = entity;\r\n        }\r\n\r\n        return Page();\r\n    }\r\n\r\n    public async Task<I" +
+                    "ActionResult> OnPostAsync(");
             this.Write(this.ToStringHelper.ToStringWithCulture(primaryKeyTypeName));
-            this.Write("? ");
-            this.Write(this.ToStringHelper.ToStringWithCulture(primaryKeyNameLowerInv));
-            this.Write(")\r\n    {\r\n        if (");
-            this.Write(this.ToStringHelper.ToStringWithCulture(primaryKeyNameLowerInv));
-            this.Write(" is null)\r\n        {\r\n            return NotFound();\r\n        }\r\n\r\n        var ");
-            this.Write(this.ToStringHelper.ToStringWithCulture(modelNameLowerVariant));
-            this.Write(" = await _context.");
+            this.Write("? id)\r\n    {\r\n        if (id is null)\r\n        {\r\n            return NotFound();\r" +
+                    "\n        }\r\n\r\n        var entity = await _context.");
             this.Write(this.ToStringHelper.ToStringWithCulture(entitySetName));
-            this.Write(".FindAsync(");
-            this.Write(this.ToStringHelper.ToStringWithCulture(primaryKeyNameLowerInv));
-            this.Write(");\r\n        if (");
-            this.Write(this.ToStringHelper.ToStringWithCulture(modelNameLowerVariant));
-            this.Write(" != null)\r\n        {\r\n            ");
+            this.Write(".FindAsync(id);\r\n        if (entity != null)\r\n        {\r\n            ");
             this.Write(this.ToStringHelper.ToStringWithCulture(modelNameCapitalized));
-            this.Write(" = ");
-            this.Write(this.ToStringHelper.ToStringWithCulture(modelNameLowerVariant));
-            this.Write(";\r\n            _context.");
+            this.Write(" = entity;\r\n            _context.");
             this.Write(this.ToStringHelper.ToStringWithCulture(entitySetName));
             this.Write(".Remove(");
             this.Write(this.ToStringHelper.ToStringWithCulture(modelNameCapitalized));

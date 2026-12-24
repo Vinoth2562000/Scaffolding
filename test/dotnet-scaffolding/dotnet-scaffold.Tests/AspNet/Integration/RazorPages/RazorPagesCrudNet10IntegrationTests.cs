@@ -51,7 +51,15 @@ public class RazorPagesCrudNet10IntegrationTests : RazorPagesCrudIntegrationTest
         File.WriteAllText(Path.Combine(_testProjectDir, "Program.cs"), ScaffoldCliHelper.GetMinimalProgramCs());
         var modelsDir = Path.Combine(_testProjectDir, "Models");
         Directory.CreateDirectory(modelsDir);
-        File.WriteAllText(Path.Combine(modelsDir, "TestModel.cs"), ScaffoldCliHelper.GetModelClassContent("TestProject", "TestModel"));
+        File.WriteAllText(Path.Combine(modelsDir, "TestModel.cs"), """
+            namespace TestProject.Models;
+
+            public class TestModel
+            {
+                public int TestModelId { get; set; }
+                public string? Name { get; set; }
+            }
+            """);
 
         // Assert — project builds before scaffolding
         var (preExitCode, preOutput, preError) = await RunBuildAsync(_testProjectDir);
@@ -69,28 +77,38 @@ public class RazorPagesCrudNet10IntegrationTests : RazorPagesCrudIntegrationTest
             "--page", "CRUD");
         Assert.True(cliExitCode == 0, $"CLI scaffold should succeed.\nOutput: {cliOutput}\nError: {cliError}");
 
-        // Assert — expected files were created (skip if scaffolding encountered errors)
-        bool scaffoldingSucceeded = !cliOutput.Contains("An error occurred") && !cliOutput.Contains("Failed");
-        if (scaffoldingSucceeded)
-        {
-            var razorPagesDir = Path.Combine(_testProjectDir, "Pages", "TestModelPages");
-            Assert.True(Directory.Exists(razorPagesDir), "Pages/TestModelPages directory should be created.");
-            foreach (var page in new[] { "Create", "Delete", "Details", "Edit", "Index" })
-            {
-                Assert.True(File.Exists(Path.Combine(razorPagesDir, $"{page}.cshtml")), $"{page}.cshtml should be created.");
-                Assert.True(File.Exists(Path.Combine(razorPagesDir, $"{page}.cshtml.cs")), $"{page}.cshtml.cs should be created.");
-            }
-            Assert.True(File.Exists(Path.Combine(_testProjectDir, "Data", "TestDbContext.cs")),
-                "DbContext file 'Data/TestDbContext.cs' should be created.");
-            var programContent = File.ReadAllText(Path.Combine(_testProjectDir, "Program.cs"));
-            Assert.Contains("TestDbContext", programContent);
+        Assert.DoesNotContain("An error occurred", cliOutput + cliError);
+        Assert.DoesNotContain("Failed", cliOutput + cliError);
 
-            // Assert — no NuGet errors and project builds after scaffolding
-            Assert.False(cliOutput.Contains("error: NU"),
-                $"Scaffolding should not produce NuGet errors for {TargetFramework}.\nOutput: {cliOutput}");
-            var (postExitCode, postOutput, postError) = await RunBuildAsync(_testProjectDir);
-            Assert.True(postExitCode == 0,
-                $"Project should build after scaffolding.\nExit code: {postExitCode}\nOutput: {postOutput}\nError: {postError}");
+        var razorPagesDir = Path.Combine(_testProjectDir, "Pages", "TestModelPages");
+        Assert.True(Directory.Exists(razorPagesDir), "Pages/TestModelPages directory should be created.");
+        foreach (var page in new[] { "Create", "Delete", "Details", "Edit", "Index" })
+        {
+            Assert.True(File.Exists(Path.Combine(razorPagesDir, $"{page}.cshtml")), $"{page}.cshtml should be created.");
+            Assert.True(File.Exists(Path.Combine(razorPagesDir, $"{page}.cshtml.cs")), $"{page}.cshtml.cs should be created.");
         }
+
+        var indexPage = File.ReadAllText(Path.Combine(razorPagesDir, "Index.cshtml"));
+        foreach (var page in new[] { "Details", "Edit", "Delete" })
+        {
+            Assert.Contains($"asp-page=\"./{page}\" asp-route-id=\"@item.TestModelId\"", indexPage);
+            var pageModel = File.ReadAllText(Path.Combine(razorPagesDir, $"{page}.cshtml.cs"));
+            Assert.Contains("OnGetAsync(int? id)", pageModel);
+        }
+        var detailsPage = File.ReadAllText(Path.Combine(razorPagesDir, "Details.cshtml"));
+        Assert.Contains("asp-page=\"./Edit\" asp-route-id=\"@Model.TestModel.TestModelId\"", detailsPage);
+        var deleteModel = File.ReadAllText(Path.Combine(razorPagesDir, "Delete.cshtml.cs"));
+        Assert.Contains("OnPostAsync(int? id)", deleteModel);
+
+        Assert.True(File.Exists(Path.Combine(_testProjectDir, "Data", "TestDbContext.cs")),
+            "DbContext file 'Data/TestDbContext.cs' should be created.");
+        var programContent = File.ReadAllText(Path.Combine(_testProjectDir, "Program.cs"));
+        Assert.Contains("TestDbContext", programContent);
+
+        // Assert — no NuGet errors and project builds after scaffolding
+        Assert.DoesNotContain("error: NU", cliOutput + cliError);
+        var (postExitCode, postOutput, postError) = await RunBuildAsync(_testProjectDir);
+        Assert.True(postExitCode == 0,
+            $"Project should build after scaffolding.\nExit code: {postExitCode}\nOutput: {postOutput}\nError: {postError}");
     }
 }

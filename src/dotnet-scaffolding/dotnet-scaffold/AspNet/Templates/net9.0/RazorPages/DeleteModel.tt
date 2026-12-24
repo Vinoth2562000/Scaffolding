@@ -6,13 +6,11 @@
 <#
     string modelName = Model.ModelInfo.ModelTypeName;
     string modelNameCapitalized = Model.ModelInfo.ModelTypeNameCapitalized;
-    string modelNameLowerVariant = modelName.ToLowerInvariant();
     string dbContextNamespace = string.IsNullOrEmpty(Model.DbContextInfo.DbContextNamespace) ? string.Empty : Model.DbContextInfo.DbContextNamespace;
     string dbContextName = Model.DbContextInfo.DbContextClassName;
     string entitySetName = Model.DbContextInfo.EntitySetVariableName ?? modelName;
     string modelNamespace = Model.ModelInfo.ModelNamespace;
     string primaryKeyName = Model.ModelInfo.PrimaryKeyName;
-    string primaryKeyNameLowerInv = primaryKeyName.ToLowerInvariant();
     string primaryKeyTypeName = Model.ModelInfo.PrimaryKeyTypeName;
 #>
 using Microsoft.AspNetCore.Mvc;
@@ -51,37 +49,37 @@ public class DeleteModel : PageModel
     [BindProperty]
     public <#= modelName #> <#= modelNameCapitalized #> { get; set; } = default!;
 
-    public async Task<IActionResult> OnGetAsync(<#= primaryKeyTypeName #>? <#= primaryKeyNameLowerInv #>)
+    public async Task<IActionResult> OnGetAsync(<#= primaryKeyTypeName #>? id)
     {
-        if (<#= primaryKeyNameLowerInv #> is null)
+        if (id is null)
         {
             return NotFound();
         }
 
-        var <#= modelNameLowerVariant #> = await _context.<#= entitySetName #>.FirstOrDefaultAsync(m => m.<#= primaryKeyName #> == <#= primaryKeyNameLowerInv #>);
-        if (<#= modelNameLowerVariant #> is null)
+        var entity = await _context.<#= entitySetName #>.FirstOrDefaultAsync(m => m.<#= primaryKeyName #> == id);
+        if (entity is null)
         {
             return NotFound();
         }
         else
         {
-            <#= modelNameCapitalized #> = <#= modelNameLowerVariant #>;
+            <#= modelNameCapitalized #> = entity;
         }
 
         return Page();
     }
 
-    public async Task<IActionResult> OnPostAsync(<#= primaryKeyTypeName #>? <#= primaryKeyNameLowerInv #>)
+    public async Task<IActionResult> OnPostAsync(<#= primaryKeyTypeName #>? id)
     {
-        if (<#= primaryKeyNameLowerInv #> is null)
+        if (id is null)
         {
             return NotFound();
         }
 
-        var <#= modelNameLowerVariant #> = await _context.<#= entitySetName #>.FindAsync(<#= primaryKeyNameLowerInv #>);
-        if (<#= modelNameLowerVariant #> != null)
+        var entity = await _context.<#= entitySetName #>.FindAsync(id);
+        if (entity != null)
         {
-            <#= modelNameCapitalized #> = <#= modelNameLowerVariant #>;
+            <#= modelNameCapitalized #> = entity;
             _context.<#= entitySetName #>.Remove(<#= modelNameCapitalized #>);
             await _context.SaveChangesAsync();
         }

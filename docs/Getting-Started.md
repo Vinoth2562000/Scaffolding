@@ -29,6 +29,12 @@ I recommend cloning it under your user profile directory.
    From a cmd (or powershell), test your changes locally. Run `dotnet scaffold` or the command you are trying to test. For debugging testing, attach the debugger as outlined below and repeat these steps. 
 
 
+### Razor Pages CRUD links
+
+Generated Details, Edit, and Delete links use `id` as the query parameter, even when
+the model's primary key property has a different name, such as `StudentId`.
+The PageModel handlers bind `id` and look up the record by the model's actual key.
+
 ## 🧪 Debugging Setup
 
 ### MVC controller view folders
